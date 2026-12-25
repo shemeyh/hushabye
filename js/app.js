@@ -10,7 +10,7 @@ import * as store from './store.js';
 const $ = (id) => document.getElementById(id);
 
 // Shown at the bottom of the page. Keep in step with VERSION in sw.js.
-const APP_VERSION = 8;
+const APP_VERSION = 9;
 
 let settings = store.loadSettings();
 const engine = new SoundEngine(settings.sound);
@@ -644,7 +644,6 @@ function watchdog() {
     interrupted = false;
     log('Audio resumed');
   }
-  if (engine.keepEl && engine.keepEl.paused) engine.resume();
   const silentFor = performance.now() - lastWindowReal;
   if (micOk && silentFor > 15000 && !stalled) {
     stalled = true;
@@ -683,9 +682,12 @@ document.addEventListener('visibilitychange', () => {
     log('Back on screen');
     acquireWakeLock();
     engine.resume();
+    engine.reclaim();
     if (!micOk || micSilent >= 3 || deafSince) reconnectMic(true);
   } else {
-    log('Screen off or app in the background: the sound keeps playing, but listening will stop', 'alert');
+    log(settings.sound.mixWithOthers
+      ? 'Screen off or app in the background: listening will stop, and the phone may stop the sound after a few minutes'
+      : 'Screen off or app in the background: the sound keeps playing, but listening will stop', 'alert');
   }
 });
 
@@ -836,6 +838,8 @@ const GROUPS = [
         help: 'Nothing can play louder than this. Set it with a sound meter at the bassinet: 45 to 50 dBA at the loudest level, never more.' },
       { path: 'sound.baselineDb', label: 'Baseline loudness', type: 'range', min: -30, max: -6, step: 1,
         fmt: (v) => `${-v} dB below Level 4`, help: 'How much quieter the all-night baseline is than the loudest level.' },
+      { path: 'sound.mixWithOthers', label: 'Play alongside other apps', type: 'toggle',
+        help: 'On: music or video from other apps keeps playing together with Hushabye. Off: Hushabye takes over the sound and pauses them, which helps it keep playing when you leave this window. The cap above does not limit other apps, and your own music files in Hushabye still take over.' },
       { custom: 'preview' },
     ],
   },

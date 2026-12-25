@@ -500,8 +500,9 @@ def t_breathing_rate(page, base):
 
 
 def t_background_keepalive(page, base):
-    """A quiet looping player runs beside the sound so the phone keeps the page alive off screen."""
+    """With mixing off, a quiet looping player runs beside the sound so the phone keeps the page alive off screen."""
     open_app(page, base, "?model=off")
+    hush(page, "h.applySetting('sound.mixWithOthers', false)")
     start(page)
     page.wait_for_function("window.__hush.engine.keepEl && window.__hush.engine.keepEl.currentTime > 1", timeout=15000)
     check(not hush(page, "h.engine.keepEl.paused"), "keep-alive player is paused")
@@ -509,9 +510,13 @@ def t_background_keepalive(page, base):
     dur = hush(page, "h.engine.keepEl.duration")
     check(abs(dur - 30) < 0.1, f"keep-alive file is {dur} s long")
     check(page.evaluate("navigator.mediaSession.playbackState") == "playing", "media session not marked as playing")
-    # The phone pauses players when another app takes the sound; the watchdog restarts it.
+    # The phone pauses the player when another app takes the sound. Do not fight
+    # over it (the watchdog runs every 5 s); take it back when the user returns.
     hush(page, "h.engine.keepEl.pause()")
-    page.wait_for_function("!window.__hush.engine.keepEl.paused", timeout=12000)
+    page.wait_for_timeout(7000)
+    check(hush(page, "h.engine.keepEl.paused"), "the app took the sound back from another app by itself")
+    page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+    page.wait_for_function("!window.__hush.engine.keepEl.paused", timeout=5000)
     check(hush(page, "h.engine.outputDb()") > -60, "the womb sound is not playing")
     page.click("#startStop")
     try:  # Stop fades the sound out first, so the player goes a moment later
@@ -520,7 +525,33 @@ def t_background_keepalive(page, base):
         check(False, "keep-alive player left running after Stop")
     page.wait_for_function("!document.querySelector('#startStop').disabled", timeout=10000)
     check(page.evaluate("navigator.mediaSession.playbackState") == "none", "media session still marked as playing")
-    return "keep-alive player runs with the sound, restarts if paused, ends on Stop"
+    return "keep-alive player runs with the sound, yields to other apps, returns with the user, ends on Stop"
+
+
+COUNT_PLAYERS_JS = """
+    window.__plays = 0;
+    const play = HTMLMediaElement.prototype.play;
+    HTMLMediaElement.prototype.play = function () { window.__plays++; return play.call(this); };
+"""
+
+
+def t_mix_with_others(page, base):
+    """By default no media player is ever started, because any player makes Chrome pause other apps."""
+    page.add_init_script(COUNT_PLAYERS_JS)
+    open_app(page, base, "?model=off")
+    check(hush(page, "h.settings.sound.mixWithOthers") is True, "mixing is not the default")
+    start(page)
+    page.wait_for_timeout(7000)  # past the fade-in and a watchdog round
+    page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+    page.wait_for_timeout(500)
+    check(page.evaluate("window.__plays") == 0, "a media player was started")
+    check(hush(page, "h.engine.outputDb()") > -60, "the womb sound is not playing")
+    hush(page, "h.applySetting('sound.mixWithOthers', false)")
+    page.wait_for_function("window.__hush.engine.keepEl && !window.__hush.engine.keepEl.paused", timeout=5000)
+    hush(page, "h.applySetting('sound.mixWithOthers', true)")
+    check(hush(page, "h.engine.keepEl") is None, "player still there after turning mixing back on")
+    check(hush(page, "h.engine.outputDb()") > -60, "switching stopped the womb sound")
+    return "no media player while mixing; switch works while playing"
 
 
 def t_music_and_filter(page, base):
@@ -589,6 +620,7 @@ SCENARIOS = [
     ("in_app_browser", t_in_app_browser, None, False),
     ("breathing_rate", t_breathing_rate, "quiet.wav", True),
     ("background_keepalive", t_background_keepalive, "quiet.wav", True),
+    ("mix_with_others", t_mix_with_others, "quiet.wav", True),
     ("music_and_filter", t_music_and_filter, "quiet.wav", True),
     ("phone_test_page", t_phone_test_page, "quiet.wav", True),
 ]

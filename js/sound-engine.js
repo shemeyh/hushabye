@@ -36,6 +36,9 @@ export const DEFAULT_SOUND = {
   // low end and less muffled than sound from outside.
   voiceWomb: { cutoff: 450, slope: 6, bodyBoostDb: 5 },
   wombBypass: false,
+  // true: play alongside other apps. false: register as the phone's media
+  // player, which pauses other apps but protects the sound off screen.
+  mixWithOthers: true,
   outputPath: 'direct', // 'direct' | 'element' (through an <audio> element)
 };
 
@@ -116,7 +119,9 @@ export function heartbeatEnvelope(n) {
  * Half a minute of sound far too quiet to hear, as a WAV file. Looping it in
  * an ordinary audio player makes the phone treat the page as a music player:
  * it shows a media notification and keeps the page alive in the background.
- * Sound made with Web Audio alone does not get that treatment.
+ * Sound made with Web Audio alone does not get that treatment. The price is
+ * that Chrome then claims the phone's sound (Android "audio focus"), which
+ * pauses other apps, so it is only used when `mixWithOthers` is off.
  */
 export function keepAliveWav(seconds = 30, sampleRate = 8000) {
   const n = Math.round(seconds * sampleRate);
@@ -209,7 +214,7 @@ export class SoundEngine extends EventTarget {
     } else {
       this.safety.connect(ctx.destination);
     }
-    this._startKeepAlive();
+    if (!o.mixWithOthers) this._startKeepAlive();
 
     // ---- generated womb sound ----
     this.rumbleSrc = loopSource(ctx, toBuffer(ctx, brownNoise(sr, 29)));
@@ -318,8 +323,16 @@ export class SoundEngine extends EventTarget {
   async resume() {
     if (this.ctx && this.ctx.state !== 'running') await this.ctx.resume().catch(() => {});
     if (this.outEl && this.outEl.paused) await this.outEl.play().catch(() => {});
-    if (this.keepEl && this.keepEl.paused) await this.keepEl.play().catch(() => {});
     return this.ctx ? this.ctx.state : 'closed';
+  }
+
+  /**
+   * Take the phone's sound back after another app had it. Only for when the
+   * user returns to the page: doing it on a timer would keep pausing the
+   * other app. Chrome itself resumes after short interruptions.
+   */
+  async reclaim() {
+    if (this.keepEl && this.keepEl.paused) await this.keepEl.play().catch(() => {});
   }
 
   setLevel(level, { immediate = false } = {}) {
@@ -412,6 +425,10 @@ export class SoundEngine extends EventTarget {
       this.voiceChain.setBypass(o.wombBypass);
     }
     if (has('voiceGapSec') && !initial && this.voiceBlob) this._startVoice();
+    if (has('mixWithOthers') && !initial) {
+      if (o.mixWithOthers) this._stopKeepAlive();
+      else if (!this.keepEl) this._startKeepAlive();
+    }
   }
 
   _startKeepAlive() {
