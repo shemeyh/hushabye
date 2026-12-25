@@ -36,9 +36,11 @@ export const DEFAULT_SOUND = {
   // low end and less muffled than sound from outside.
   voiceWomb: { cutoff: 450, slope: 6, bodyBoostDb: 5 },
   wombBypass: false,
-  // true: play alongside other apps. false: register as the phone's media
-  // player, which pauses other apps but protects the sound off screen.
-  mixWithOthers: true,
+  // false: register as the phone's media player at the start. That pauses
+  // other apps once, protects the sound off screen, and other apps can then
+  // join in. true: never register, so other apps are never paused, but the
+  // phone may close the page in the background.
+  mixWithOthers: false,
   outputPath: 'direct', // 'direct' | 'element' (through an <audio> element)
 };
 
@@ -121,7 +123,8 @@ export function heartbeatEnvelope(n) {
  * it shows a media notification and keeps the page alive in the background.
  * Sound made with Web Audio alone does not get that treatment. The price is
  * that Chrome then claims the phone's sound (Android "audio focus"), which
- * pauses other apps, so it is only used when `mixWithOthers` is off.
+ * pauses other apps. When another app claims it back, Chrome pauses this
+ * player only; the generated sound carries on beside the other app.
  */
 export function keepAliveWav(seconds = 30, sampleRate = 8000) {
   const n = Math.round(seconds * sampleRate);
@@ -326,10 +329,15 @@ export class SoundEngine extends EventTarget {
     return this.ctx ? this.ctx.state : 'closed';
   }
 
+  /** Another app has the phone's sound, so the off-screen protection is off. */
+  get yielded() {
+    return !!(this.keepEl && this._keepStarted && this.keepEl.paused);
+  }
+
   /**
-   * Take the phone's sound back after another app had it. Only for when the
-   * user returns to the page: doing it on a timer would keep pausing the
-   * other app. Chrome itself resumes after short interruptions.
+   * Take the phone's sound back after another app had it. Only when the user
+   * asks: it pauses the other app. Chrome itself resumes after short
+   * interruptions.
    */
   async reclaim() {
     if (this.keepEl && this.keepEl.paused) await this.keepEl.play().catch(() => {});
@@ -437,6 +445,11 @@ export class SoundEngine extends EventTarget {
       this.keepUrl = URL.createObjectURL(new Blob([keepAliveWav()], { type: 'audio/wav' }));
       this.keepEl = new Audio(this.keepUrl);
       this.keepEl.loop = true;
+      this._keepStarted = false;
+      const el = this.keepEl;
+      const changed = () => { if (this.keepEl === el) this._emit('sharing', { yielded: this.yielded }); };
+      el.addEventListener('playing', () => { if (this.keepEl === el) this._keepStarted = true; changed(); });
+      el.addEventListener('pause', changed);
       this.keepEl.play().catch((err) => this._emit('warning', { message: 'Background keep-alive could not start: ' + err.message }));
     } catch (err) {
       this._emit('warning', { message: 'Background keep-alive could not start: ' + err.message });

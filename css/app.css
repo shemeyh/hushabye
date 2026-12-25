@@ -237,3 +237,6 @@ canvas.curve { width: 100%; height: 130px; background: var(--surface-2); border-
   .needs { animation: none; background: #3a130b; }
   .pip, .bar .fill, .night-text { transition: none; }
 }
+
+/* Information, not an alarm. */
+.banner.share { background: transparent; border: 1px solid currentColor; opacity: 0.85; }

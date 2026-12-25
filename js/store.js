@@ -10,7 +10,7 @@ const DB_VERSION = 1;
 const KEEP_NIGHTS_MS = 7 * 24 * 3600 * 1000;
 
 export const DEFAULT_SETTINGS = {
-  version: 3,
+  version: 4,
   setupDone: false,
   sound: { ...DEFAULT_SOUND },
   timings: { ...DEFAULT_TIMINGS },
@@ -43,6 +43,11 @@ export function loadSettings() {
     // Version 3 retuned the rumble against a real recording.
     if (saved.sound && saved.sound.tone === 500) delete saved.sound.tone;
     saved.version = 3;
+  }
+  if (saved.version < 4) {
+    // App version 9 saved "mix" as its default; playing on off screen comes first.
+    if (saved.sound) delete saved.sound.mixWithOthers;
+    saved.version = 4;
   }
   return {
     ...DEFAULT_SETTINGS,

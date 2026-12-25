@@ -10,7 +10,7 @@ import * as store from './store.js';
 const $ = (id) => document.getElementById(id);
 
 // Shown at the bottom of the page. Keep in step with VERSION in sw.js.
-const APP_VERSION = 9;
+const APP_VERSION = 10;
 
 let settings = store.loadSettings();
 const engine = new SoundEngine(settings.sound);
@@ -203,6 +203,7 @@ function render() {
   $('chipShadow').hidden = !shadow;
   $('chipFast').hidden = !settings.fastTest;
   $('chipWake').hidden = !wakeLock;
+  $('shareNote').hidden = !(running && engine.yielded);
   $('chipEngine').hidden = !running;
   $('chipEngine').textContent =
     detectorEngine === 'yamnet' ? 'Detector: YAMNet' : detectorEngine === 'heuristic' ? 'Detector: basic' : 'Mic off';
@@ -321,7 +322,7 @@ function setMediaControls(on) {
   const halt = on ? () => { log('Stopped from the media controls'); stop(); } : null;
   set('pause', halt);
   set('stop', halt);
-  set('play', on ? () => engine.resume() : null);
+  set('play', on ? () => { engine.resume(); engine.reclaim(); } : null);
 }
 
 async function startDetector() {
@@ -682,10 +683,9 @@ document.addEventListener('visibilitychange', () => {
     log('Back on screen');
     acquireWakeLock();
     engine.resume();
-    engine.reclaim();
     if (!micOk || micSilent >= 3 || deafSince) reconnectMic(true);
   } else {
-    log(settings.sound.mixWithOthers
+    log(settings.sound.mixWithOthers || engine.yielded
       ? 'Screen off or app in the background: listening will stop, and the phone may stop the sound after a few minutes'
       : 'Screen off or app in the background: the sound keeps playing, but listening will stop', 'alert');
   }
@@ -838,8 +838,8 @@ const GROUPS = [
         help: 'Nothing can play louder than this. Set it with a sound meter at the bassinet: 45 to 50 dBA at the loudest level, never more.' },
       { path: 'sound.baselineDb', label: 'Baseline loudness', type: 'range', min: -30, max: -6, step: 1,
         fmt: (v) => `${-v} dB below Level 4`, help: 'How much quieter the all-night baseline is than the loudest level.' },
-      { path: 'sound.mixWithOthers', label: 'Play alongside other apps', type: 'toggle',
-        help: 'On: music or video from other apps keeps playing together with Hushabye. Off: Hushabye takes over the sound and pauses them, which helps it keep playing when you leave this window. The cap above does not limit other apps, and your own music files in Hushabye still take over.' },
+      { path: 'sound.mixWithOthers', label: 'Never pause other apps', type: 'toggle',
+        help: 'Off (recommended): pressing Start pauses other apps once, which helps the sound keep going with the screen off. Then press play in the other app and both play together. On: other apps are never paused, but the phone may stop Hushabye when it is off screen. The cap above does not limit other apps.' },
       { custom: 'preview' },
     ],
   },
@@ -1276,6 +1276,11 @@ $('simBtn').addEventListener('click', () => {
 $('nightBtn').addEventListener('click', openNight);
 $('needsPause').addEventListener('click', () => dispatch({ type: 'pause', t: currentVt() }));
 $('needsResume').addEventListener('click', () => dispatch({ type: 'ack', t: currentVt() }));
+engine.addEventListener('sharing', (e) => {
+  if (running) log(e.detail.yielded ? 'Another app has the phone\'s sound: playing alongside it' : 'Registered as the phone\'s media player');
+  render();
+});
+$('shareAction').addEventListener('click', () => engine.reclaim());
 $('bannerAction').addEventListener('click', () => (bannerHandler ? bannerHandler() : hideBanner()));
 $('setupBtn').addEventListener('click', () => openSetup(0));
 $('settingsBtn').addEventListener('click', () => {

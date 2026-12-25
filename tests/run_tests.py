@@ -392,12 +392,16 @@ def t_old_defaults_migrate(page, base):
     check(hush(page, "h.settings.setupDone") is True, "setup would have to be redone")
     page.evaluate(
         """() => localStorage.setItem('hushabye.settings.v1', JSON.stringify({
-            version: 2, setupDone: true, sound: { cap: 53, tone: 500, bpm: 60 },
+            version: 2, setupDone: true, sound: { cap: 53, tone: 500, bpm: 60, mixWithOthers: true },
         }))"""
     )
     page.reload()
     check(hush(page, "h.settings.sound.tone") == 300, "old default rumble tone was not retuned")
     check(hush(page, "h.settings.sound.cap") == 53 and hush(page, "h.settings.sound.bpm") == 60, "chosen values were lost")
+    check(hush(page, "h.settings.sound.mixWithOthers") is False, "off-screen protection was not switched on")
+    hush(page, "h.applySetting('sound.mixWithOthers', true)")
+    page.reload()
+    check(hush(page, "h.settings.sound.mixWithOthers") is True, "the user's own choice was not kept")
     check(hush(page, "h.settings.sound.gutVolume") == 30, "new settings did not get their defaults")
     check(hush(page, "h.settings.sound.voiceWomb.cutoff") == 450, "voice filter did not get its defaults")
     return "old quiet defaults raised, chosen values kept"
@@ -500,9 +504,8 @@ def t_breathing_rate(page, base):
 
 
 def t_background_keepalive(page, base):
-    """With mixing off, a quiet looping player runs beside the sound so the phone keeps the page alive off screen."""
+    """By default a quiet looping player runs beside the sound so the phone keeps the page alive off screen."""
     open_app(page, base, "?model=off")
-    hush(page, "h.applySetting('sound.mixWithOthers', false)")
     start(page)
     page.wait_for_function("window.__hush.engine.keepEl && window.__hush.engine.keepEl.currentTime > 1", timeout=15000)
     check(not hush(page, "h.engine.keepEl.paused"), "keep-alive player is paused")
@@ -511,12 +514,20 @@ def t_background_keepalive(page, base):
     check(abs(dur - 30) < 0.1, f"keep-alive file is {dur} s long")
     check(page.evaluate("navigator.mediaSession.playbackState") == "playing", "media session not marked as playing")
     # The phone pauses the player when another app takes the sound. Do not fight
-    # over it (the watchdog runs every 5 s); take it back when the user returns.
+    # over it (the watchdog runs every 5 s) or on return; play on beside it and
+    # take the sound back only when the user asks.
+    check(page.locator("#shareNote").is_hidden(), "sharing note shown too early")
     hush(page, "h.engine.keepEl.pause()")
+    page.wait_for_selector("#shareNote", state="visible", timeout=3000)
     page.wait_for_timeout(7000)
     check(hush(page, "h.engine.keepEl.paused"), "the app took the sound back from another app by itself")
+    check(hush(page, "h.engine.outputDb()") > -60, "the womb sound stopped when another app took over")
     page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+    page.wait_for_timeout(500)
+    check(hush(page, "h.engine.keepEl.paused"), "returning to the app paused the other app")
+    page.click("#shareAction")
     page.wait_for_function("!window.__hush.engine.keepEl.paused", timeout=5000)
+    page.wait_for_selector("#shareNote", state="hidden", timeout=3000)
     check(hush(page, "h.engine.outputDb()") > -60, "the womb sound is not playing")
     page.click("#startStop")
     try:  # Stop fades the sound out first, so the player goes a moment later
@@ -525,7 +536,7 @@ def t_background_keepalive(page, base):
         check(False, "keep-alive player left running after Stop")
     page.wait_for_function("!document.querySelector('#startStop').disabled", timeout=10000)
     check(page.evaluate("navigator.mediaSession.playbackState") == "none", "media session still marked as playing")
-    return "keep-alive player runs with the sound, yields to other apps, returns with the user, ends on Stop"
+    return "keep-alive player runs with the sound, plays on beside other apps, returns on request, ends on Stop"
 
 
 COUNT_PLAYERS_JS = """
@@ -536,10 +547,11 @@ COUNT_PLAYERS_JS = """
 
 
 def t_mix_with_others(page, base):
-    """By default no media player is ever started, because any player makes Chrome pause other apps."""
+    """With "Never pause other apps" on, no media player is started: any player makes Chrome pause other apps."""
     page.add_init_script(COUNT_PLAYERS_JS)
     open_app(page, base, "?model=off")
-    check(hush(page, "h.settings.sound.mixWithOthers") is True, "mixing is not the default")
+    check(hush(page, "h.settings.sound.mixWithOthers") is False, "off-screen protection is not the default")
+    hush(page, "h.applySetting('sound.mixWithOthers', true)")
     start(page)
     page.wait_for_timeout(7000)  # past the fade-in and a watchdog round
     page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
@@ -655,7 +667,7 @@ def run(pw, base, name, fn, wav, mic, headed):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("-k", default="", help="only run scenarios whose name contains this")
+    parser.add_argument("-k", default="", help="only run scenarios whose name contains this; several, separated by commas")
     parser.add_argument("--fetch-cry", action="store_true", help="download real cry clips for the YAMNet test")
     parser.add_argument("--headed", action="store_true", help="show the browser")
     opts = parser.parse_args()
@@ -667,7 +679,7 @@ def main():
     failed = 0
     with sync_playwright() as pw:
         for name, fn, wav, mic in SCENARIOS:
-            if opts.k and opts.k not in name:
+            if opts.k and not any(k in name for k in opts.k.split(",")):
                 continue
             if wav and not (AUDIO / wav).exists():
                 print(f"SKIP  {name}: {wav} missing (run with --fetch-cry)")
